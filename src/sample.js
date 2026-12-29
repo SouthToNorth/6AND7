@@ -10,9 +10,16 @@ function getUser(db, id) {
 }
 
 function totalPrice(items) {
+  if (!Array.isArray(items)) {
+    throw new TypeError("items must be an array");
+  }
   let sum = 0; // 单位：分
   for (let i = 0; i < items.length; i++) {
-    const priceCents = Math.round(items[i].price * 100); // 元换算为整数分
+    const price = items[i] && items[i].price;
+    if (!Number.isInteger(price) || price < 0) {
+      throw new RangeError(`items[${i}].price must be a non-negative integer`);
+    }
+    const priceCents = Math.round(price * 100); // 元换算为整数分
     sum += priceCents + Math.floor((priceCents + 5) / 10); // 10% 附加费，四舍五入到分
   }
   return sum;
