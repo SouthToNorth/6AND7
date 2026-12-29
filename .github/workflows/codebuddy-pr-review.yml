@@ -43,7 +43,7 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
         run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=eyes > /dev/null
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -51,9 +51,10 @@ jobs:
         if: github.event_name == 'issue_comment'
         run: gh pr checkout "$PR"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
+          package-manager-cache: false   # v5 新增的自动缓存，这里只全局安装 CLI，用不上
 
       - name: Install CodeBuddy Code CLI
         run: npm install -g @tencent-ai/codebuddy-code   # 生产环境建议锁版本
