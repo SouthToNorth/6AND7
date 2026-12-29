@@ -1,11 +1,13 @@
 # CodeBuddy Agent：在 Issue / PR 评论里调用 CodeBuddy 修改代码
-# - Issue 评论「/codebuddy <需求>」：新建分支实现需求 → 用 PAT 自动开 PR（Closes #N，自动触发 PR 评审）→ 人工审核后点 Merge
+# - 新建 Issue 正文以「/codebuddy <需求>」开头，或 Issue 评论「/codebuddy <需求>」：新建分支实现需求 → 用 PAT 自动开 PR（Closes #N，自动触发 PR 评审）→ 人工审核后点 Merge
 # - PR 评论「/codebuddy fix <要求>」：在该 PR 分支上修改并推送（推送后 PR 评审自动重跑）
 # 需配置：Secrets → CODEBUDDY_API_KEY、CODEBUDDY_GH_PAT（Fine-grained PAT：仅本仓库，Contents / Pull requests 读写）
 #         Variables → CODEBUDDY_INTERNET_ENVIRONMENT（中国版 internal）
 name: CodeBuddy Agent
 
 on:
+  issues:
+    types: [opened]          # 新建 Issue，正文以 /codebuddy 开头
   issue_comment:
     types: [created]
 
@@ -16,11 +18,12 @@ permissions:
 
 jobs:
   agent:
-    # 只有仓库成员可触发；Issue 用 /codebuddy，PR 用 /codebuddy fix（PR 里的普通 /codebuddy 仍走评审 workflow）
+    # 只有仓库成员可触发：新建 Issue 正文以 /codebuddy 开头；Issue 评论 /codebuddy；PR 评论 /codebuddy fix（PR 里的普通 /codebuddy 仍走评审 workflow）
     if: >
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-      && ((github.event.issue.pull_request == null && startsWith(github.event.comment.body, '/codebuddy'))
-        || (github.event.issue.pull_request != null && startsWith(github.event.comment.body, '/codebuddy fix')))
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association || github.event.issue.author_association)
+      && ((github.event_name == 'issues' && startsWith(github.event.issue.body, '/codebuddy'))
+        || (github.event_name == 'issue_comment' && github.event.issue.pull_request == null && startsWith(github.event.comment.body, '/codebuddy'))
+        || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && startsWith(github.event.comment.body, '/codebuddy fix')))
     concurrency:
       group: cb-agent-${{ github.event.issue.number }}
       cancel-in-progress: false
@@ -30,10 +33,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       NUMBER: ${{ github.event.issue.number }}
       IS_PR: ${{ github.event.issue.pull_request != null }}
-      COMMENT_ID: ${{ github.event.comment.id }}
+      # 回执表情加在评论上；新建 Issue 时加在 Issue 本身
+      REACT_PATH: ${{ github.event.comment && format('issues/comments/{0}', github.event.comment.id) || format('issues/{0}', github.event.issue.number) }}
     steps:
-      - name: Acknowledge comment
-        run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=eyes > /dev/null
+      - name: Acknowledge
+        run: gh api "repos/$GITHUB_REPOSITORY/$REACT_PATH/reactions" -f content=eyes > /dev/null
 
       - name: Check secrets
         env:
@@ -85,8 +89,8 @@ jobs:
         env:
           TITLE: ${{ github.event.issue.title }}
           BODY: ${{ github.event.issue.body }}
-          COMMENT_BODY: ${{ github.event.comment.body }}
-          AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body || github.event.issue.body }}   # 新建 Issue 时取正文
+          AUTHOR: ${{ github.event.comment.user.login || github.event.issue.user.login }}
         run: |
           set -euo pipefail
           REQUEST=$(printf '%s' "$COMMENT_BODY" | sed -E '1s#^[[:space:]]*/[Cc][Oo][Dd][Ee][Bb][Uu][Dd][Dd][Yy]([[:space:]]+[Ff][Ii][Xx])?[[:space:]]*##')
@@ -94,7 +98,7 @@ jobs:
           {
             echo "===== 来源：$KIND #$NUMBER ====="
             echo "标题：$TITLE"
-            echo; echo "===== 正文 ====="; printf '%s\n' "$BODY"
+            if [ "$GITHUB_EVENT_NAME" != "issues" ]; then echo; echo "===== 正文 ====="; printf '%s\n' "$BODY"; fi
             echo; echo "===== @$AUTHOR 的要求 ====="; printf '%s\n' "$REQUEST"
           } > /tmp/task.md
 
@@ -185,7 +189,7 @@ jobs:
             echo "[运行日志]($RUN_URL)"
           } > /tmp/reply.md
           gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/reply.md
-          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=rocket > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/$REACT_PATH/reactions" -f content=rocket > /dev/null
 
       - name: Report failure
         if: failure()
